@@ -1,0 +1,116 @@
+name: Build and deploy ticketera
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ticketera-production
+  cancel-in-progress: false
+
+env:
+  DOCKERHUB_IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/evento-tickets:${{ github.sha }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Run tests
+        run: mvn -B -f evento-tickets/pom.xml test
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./evento-tickets
+          file: ./evento-tickets/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ env.DOCKERHUB_IMAGE }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/evento-tickets:latest
+
+      - name: Deploy to EC2
+        env:
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+          AWS_S3_BUCKET: ${{ secrets.S3_BUCKET }}
+          DOCKERHUB_IMAGE: ${{ env.DOCKERHUB_IMAGE }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
+          EC2_PORT: ${{ secrets.EC2_PORT }}
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+        run: |
+          set -euo pipefail
+
+          for name in AWS_REGION AWS_S3_BUCKET DOCKERHUB_IMAGE DOCKERHUB_TOKEN DOCKERHUB_USERNAME EC2_HOST EC2_KNOWN_HOSTS EC2_PORT EC2_SSH_KEY EC2_USER; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Required GitHub secret or value is missing: $name"
+              exit 1
+            fi
+          done
+
+          case "$DOCKERHUB_USERNAME" in
+            *[!a-zA-Z0-9._-]*)
+              echo "::error::DOCKERHUB_USERNAME contains unsupported characters"
+              exit 1
+              ;;
+          esac
+
+          printf '%s\n' "$EC2_SSH_KEY" > "$RUNNER_TEMP/ec2_key"
+          printf '%s\n' "$EC2_KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
+          chmod 600 "$RUNNER_TEMP/ec2_key" "$RUNNER_TEMP/known_hosts"
+
+          ssh_options=(
+            -i "$RUNNER_TEMP/ec2_key"
+            -o BatchMode=yes
+            -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes
+            -o "UserKnownHostsFile=$RUNNER_TEMP/known_hosts"
+          )
+
+          ssh -p "$EC2_PORT" "${ssh_options[@]}" "$EC2_USER@$EC2_HOST" \
+            'mkdir -p ~/ticketera-deploy && command -v docker >/dev/null && docker compose version'
+
+          printf 'DOCKERHUB_IMAGE=%s\nAWS_REGION=%s\nAWS_S3_BUCKET=%s\n' \
+            "$DOCKERHUB_IMAGE" "$AWS_REGION" "$AWS_S3_BUCKET" \
+            > "$RUNNER_TEMP/deploy.env"
+
+          scp -P "$EC2_PORT" "${ssh_options[@]}" \
+            evento-tickets/docker-compose.yml \
+            "$EC2_USER@$EC2_HOST:~/ticketera-deploy/docker-compose.yml"
+          scp -P "$EC2_PORT" "${ssh_options[@]}" \
+            "$RUNNER_TEMP/deploy.env" \
+            "$EC2_USER@$EC2_HOST:~/ticketera-deploy/.env"
+
+          remote_command="docker login --username '$DOCKERHUB_USERNAME' --password-stdin && cd ~/ticketera-deploy && docker compose pull && docker compose up -d --remove-orphans; deploy_status=\$?; docker logout >/dev/null 2>&1 || true; exit \$deploy_status"
+          printf '%s' "$DOCKERHUB_TOKEN" | \
+            ssh -p "$EC2_PORT" "${ssh_options[@]}" \
+              "$EC2_USER@$EC2_HOST" "$remote_command"

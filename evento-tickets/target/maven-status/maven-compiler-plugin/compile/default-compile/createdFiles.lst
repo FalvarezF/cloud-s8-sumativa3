@@ -1,0 +1,8 @@
+cl\duoc\evento_tickets\config\SecurityConfig.class
+cl\duoc\evento_tickets\model\Ticket.class
+cl\duoc\evento_tickets\service\S3Service.class
+cl\duoc\evento_tickets\config\S3Config.class
+cl\duoc\evento_tickets\controller\S3Controller.class
+cl\duoc\evento_tickets\EventoTicketsApplication.class
+cl\duoc\evento_tickets\controller\TicketController.class
+cl\duoc\evento_tickets\service\TicketService.class
