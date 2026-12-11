@@ -1,5 +1,8 @@
 package cl.duoc.evento_tickets.service;
 
+import java.io.IOException;
+import java.util.UUID;
+
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
@@ -8,9 +11,6 @@ import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
-
-import java.io.IOException;
-import java.util.UUID;
 
 @Service
 public class S3Service {
@@ -61,4 +61,20 @@ public class S3Service {
 
         return s3Client.getObjectAsBytes(getObjectRequest).asByteArray();
     }
+
+    // se agrega un método para subir archivos PDF de tickets a S3
+
+    public String uploadTicketPdf(UUID ticketId, byte[] pdfBytes) {
+    String key = "ticket-" + ticketId + ".pdf";
+
+    PutObjectRequest request = PutObjectRequest.builder()
+            .bucket(bucketName)
+            .key(key)
+            .contentType("application/pdf")
+            .build();
+
+    s3Client.putObject(request, RequestBody.fromBytes(pdfBytes));
+
+    return key;
+}
 }
