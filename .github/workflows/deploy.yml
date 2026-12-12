@@ -13,11 +13,9 @@ concurrency:
   group: ticketera-production
   cancel-in-progress: false
 
-env:
-  DOCKERHUB_IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/evento-tickets:${{ github.sha }}
-
 jobs:
-  deploy:
+  build-and-push:
+    name: Build and push Docker images
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -32,6 +30,9 @@ jobs:
       - name: Run tests
         run: mvn -B -f evento-tickets/pom.xml test
 
+      - name: Run consumer tests
+        run: mvn -B -f ticket-consumer/pom.xml test
+
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
 
@@ -44,7 +45,7 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build and push image
+      - name: Build and push evento-tickets image
         uses: docker/build-push-action@v6
         with:
           context: ./evento-tickets
@@ -52,16 +53,39 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |
-            ${{ env.DOCKERHUB_IMAGE }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/evento-tickets:${{ github.sha }}
             ${{ secrets.DOCKERHUB_USERNAME }}/evento-tickets:latest
+
+      - name: Build and push ticket-consumer image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./ticket-consumer
+          file: ./ticket-consumer/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/ticket-consumer:${{ github.sha }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/ticket-consumer:latest
+
+  deploy-ec2:
+    name: Deploy to EC2
+    runs-on: ubuntu-latest
+    needs: build-and-push
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
 
       - name: Deploy to EC2
         env:
           AWS_REGION: ${{ secrets.AWS_REGION }}
           AWS_S3_BUCKET: ${{ secrets.S3_BUCKET }}
-          DOCKERHUB_IMAGE: ${{ env.DOCKERHUB_IMAGE }}
-          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          IMAGE_TAG: ${{ github.sha }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          RABBITMQ_USER: ${{ secrets.RABBITMQ_USER }}
+          RABBITMQ_PASSWORD: ${{ secrets.RABBITMQ_PASSWORD }}
+          MYSQL_ROOT_PASSWORD: ${{ secrets.MYSQL_ROOT_PASSWORD }}
+          MYSQL_PASSWORD: ${{ secrets.MYSQL_PASSWORD }}
           EC2_HOST: ${{ secrets.EC2_HOST }}
           EC2_KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
           EC2_PORT: ${{ secrets.EC2_PORT }}
@@ -70,7 +94,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          for name in AWS_REGION AWS_S3_BUCKET DOCKERHUB_IMAGE DOCKERHUB_TOKEN DOCKERHUB_USERNAME EC2_HOST EC2_KNOWN_HOSTS EC2_PORT EC2_SSH_KEY EC2_USER; do
+          for name in AWS_REGION AWS_S3_BUCKET DOCKERHUB_USERNAME IMAGE_TAG DOCKERHUB_TOKEN RABBITMQ_USER RABBITMQ_PASSWORD MYSQL_ROOT_PASSWORD MYSQL_PASSWORD EC2_HOST EC2_KNOWN_HOSTS EC2_PORT EC2_SSH_KEY EC2_USER; do
             if [[ -z "${!name}" ]]; then
               echo "::error::Required GitHub secret or value is missing: $name"
               exit 1
@@ -97,20 +121,46 @@ jobs:
           )
 
           ssh -p "$EC2_PORT" "${ssh_options[@]}" "$EC2_USER@$EC2_HOST" \
-            'mkdir -p ~/ticketera-deploy && command -v docker >/dev/null && docker compose version'
+            'mkdir -p ~/ticketera-deploy && chmod 700 ~/ticketera-deploy && command -v docker >/dev/null && docker compose version'
 
-          printf 'DOCKERHUB_IMAGE=%s\nAWS_REGION=%s\nAWS_S3_BUCKET=%s\n' \
-            "$DOCKERHUB_IMAGE" "$AWS_REGION" "$AWS_S3_BUCKET" \
-            > "$RUNNER_TEMP/deploy.env"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          values = {
+              "DOCKERHUB_USERNAME": os.environ["DOCKERHUB_USERNAME"],
+              "IMAGE_TAG": os.environ["IMAGE_TAG"],
+              "AWS_REGION": os.environ["AWS_REGION"],
+              "AWS_S3_BUCKET": os.environ["AWS_S3_BUCKET"],
+              "RABBITMQ_USER": os.environ["RABBITMQ_USER"],
+              "RABBITMQ_PASSWORD": os.environ["RABBITMQ_PASSWORD"],
+              "MYSQL_ROOT_PASSWORD": os.environ["MYSQL_ROOT_PASSWORD"],
+              "MYSQL_PASSWORD": os.environ["MYSQL_PASSWORD"],
+          }
+
+          for name, value in values.items():
+              if "\n" in value or "\r" in value:
+                  raise SystemExit(f"{name} must not contain line breaks")
+              values[name] = "'" + value.replace("'", "\\'") + "'"
+
+          deploy_env = Path(os.environ["RUNNER_TEMP"]) / "deploy.env"
+          deploy_env.write_text(
+              "".join(f"{name}={value}\n" for name, value in values.items()),
+              encoding="utf-8",
+          )
+          deploy_env.chmod(0o600)
+          PY
 
           scp -P "$EC2_PORT" "${ssh_options[@]}" \
-            evento-tickets/docker-compose.yml \
-            "$EC2_USER@$EC2_HOST:~/ticketera-deploy/docker-compose.yml"
-          scp -P "$EC2_PORT" "${ssh_options[@]}" \
+            docker-compose.ec2.yml \
+            "$EC2_USER@$EC2_HOST:~/ticketera-deploy/docker-compose.ec2.yml"
+          scp -p -P "$EC2_PORT" "${ssh_options[@]}" \
             "$RUNNER_TEMP/deploy.env" \
             "$EC2_USER@$EC2_HOST:~/ticketera-deploy/.env"
+          ssh -p "$EC2_PORT" "${ssh_options[@]}" "$EC2_USER@$EC2_HOST" \
+            'chmod 600 ~/ticketera-deploy/.env'
 
-          remote_command="docker login --username '$DOCKERHUB_USERNAME' --password-stdin && cd ~/ticketera-deploy && docker compose pull && docker compose up -d --remove-orphans; deploy_status=\$?; docker logout >/dev/null 2>&1 || true; exit \$deploy_status"
+          remote_command="docker login --username '$DOCKERHUB_USERNAME' --password-stdin && cd ~/ticketera-deploy && docker compose -f docker-compose.ec2.yml pull && docker compose -f docker-compose.ec2.yml up -d --remove-orphans && docker compose -f docker-compose.ec2.yml exec -T rabbitmq sh -ec 'rabbitmqctl add_user \"\$RABBITMQ_DEFAULT_USER\" \"\$RABBITMQ_DEFAULT_PASS\" || rabbitmqctl change_password \"\$RABBITMQ_DEFAULT_USER\" \"\$RABBITMQ_DEFAULT_PASS\"; rabbitmqctl set_user_tags \"\$RABBITMQ_DEFAULT_USER\" management; rabbitmqctl set_permissions -p / \"\$RABBITMQ_DEFAULT_USER\" \".*\" \".*\" \".*\"' && docker compose -f docker-compose.ec2.yml restart evento-tickets ticket-consumer; deploy_status=\$?; docker logout >/dev/null 2>&1 || true; exit \$deploy_status"
           printf '%s' "$DOCKERHUB_TOKEN" | \
             ssh -p "$EC2_PORT" "${ssh_options[@]}" \
               "$EC2_USER@$EC2_HOST" "$remote_command"

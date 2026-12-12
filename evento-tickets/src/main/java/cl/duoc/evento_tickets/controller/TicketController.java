@@ -2,14 +2,13 @@ package cl.duoc.evento_tickets.controller;
 
 import cl.duoc.evento_tickets.model.Ticket;
 import cl.duoc.evento_tickets.service.TicketService;
+import cl.duoc.evento_tickets.messaging.dto.TicketStatistics;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
-import java.math.BigDecimal;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 @RestController
@@ -92,17 +91,7 @@ public class TicketController {
 
     // Estadísticas de ventas y reservas por evento
     @GetMapping("/statistics/{eventId}")
-    public Map<String, Object> statistics(@PathVariable String eventId) {
-
-        long totalTickets = ticketService.getTotalTickets(eventId);
-
-        BigDecimal totalSales =
-                ticketService.getTotalSales(eventId);
-
-        return Map.of(
-                "eventId", eventId,
-                "totalTickets", totalTickets,
-                "totalSales", totalSales
-        );
+    public TicketStatistics statistics(@PathVariable String eventId) {
+        return ticketService.getStatistics(eventId);
     }
 }

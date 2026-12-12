@@ -1,87 +1,110 @@
 package cl.duoc.evento_tickets.service;
 
 import cl.duoc.evento_tickets.model.Ticket;
+import cl.duoc.evento_tickets.messaging.TicketCommandPublisher;
+import cl.duoc.evento_tickets.messaging.TicketQueryClient;
+import cl.duoc.evento_tickets.messaging.dto.TicketQueryResponse;
+import cl.duoc.evento_tickets.messaging.dto.TicketOperation;
+import cl.duoc.evento_tickets.messaging.dto.TicketStatistics;
+import cl.duoc.evento_tickets.messaging.dto.TicketView;
 import org.springframework.stereotype.Service;
 
-import java.math.BigDecimal;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 public class TicketService {
 
-    private final ConcurrentHashMap<UUID, Ticket> tickets =
-            new ConcurrentHashMap<>();
+    private final TicketCommandPublisher commandPublisher;
+    private final TicketQueryClient queryClient;
+
+    public TicketService(TicketCommandPublisher commandPublisher, TicketQueryClient queryClient) {
+        this.commandPublisher = commandPublisher;
+        this.queryClient = queryClient;
+    }
 
     public Ticket create(Ticket ticket) {
 
         ticket.setId(UUID.randomUUID());
         ticket.setCreatedAt(LocalDateTime.now());
 
-        tickets.put(ticket.getId(), ticket);
+        commandPublisher.publish(ticket, TicketOperation.CREATE);
 
         return ticket;
     }
 
     public List<Ticket> findAll() {
-        return new ArrayList<>(tickets.values());
+        return toTickets(queryClient.findAll());
     }
 
     public Ticket findById(UUID id) {
-        return tickets.get(id);
+        TicketQueryResponse response = queryClient.findById(id);
+        if ("NOT_FOUND".equals(response.status())) {
+            return null;
+        }
+        if (response.ticket() == null) {
+            throw new IllegalStateException("Ticket query response did not contain a ticket");
+        }
+        return toTicket(response.ticket());
     }
 
     public List<Ticket> findByUser(String userId) {
-
-        return tickets.values()
-                .stream()
-                .filter(ticket -> ticket.getUserId().equals(userId))
-                .toList();
+        return toTickets(queryClient.findByUser(userId));
     }
 
     public List<Ticket> findByEvent(String eventId) {
-
-        return tickets.values()
-                .stream()
-                .filter(ticket -> ticket.getEventId().equals(eventId))
-                .toList();
+        return toTickets(queryClient.findByEvent(eventId));
     }
 
     public Ticket update(UUID id, Ticket updatedTicket) {
 
-        if (!tickets.containsKey(id)) {
+        Ticket existing = findById(id);
+        if (existing == null) {
             return null;
         }
 
         updatedTicket.setId(id);
-        updatedTicket.setCreatedAt(tickets.get(id).getCreatedAt());
+        updatedTicket.setCreatedAt(existing.getCreatedAt());
 
-        tickets.put(id, updatedTicket);
+        commandPublisher.publish(updatedTicket, TicketOperation.UPDATE);
 
         return updatedTicket;
     }
 
     public boolean delete(UUID id) {
-        return tickets.remove(id) != null;
+        Ticket existing = findById(id);
+        if (existing == null) {
+            return false;
+        }
+
+        commandPublisher.publish(existing, TicketOperation.DELETE);
+        return true;
     }
 
-    public BigDecimal getTotalSales(String eventId) {
-
-        return tickets.values()
-                .stream()
-                .filter(ticket -> ticket.getEventId().equals(eventId))
-                .map(Ticket::getPrice)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    public TicketStatistics getStatistics(String eventId) {
+        TicketQueryResponse response = queryClient.statisticsByEvent(eventId);
+        if (response.statistics() == null) {
+            throw new IllegalStateException("Ticket query response did not contain statistics");
+        }
+        return response.statistics();
     }
 
-    public long getTotalTickets(String eventId) {
+    private List<Ticket> toTickets(TicketQueryResponse response) {
+        if (response.tickets() == null) {
+            throw new IllegalStateException("Ticket query response did not contain a ticket list");
+        }
+        return response.tickets().stream().map(this::toTicket).toList();
+    }
 
-        return tickets.values()
-                .stream()
-                .filter(ticket -> ticket.getEventId().equals(eventId))
-                .count();
+    private Ticket toTicket(TicketView view) {
+        return new Ticket(
+                view.id(),
+                view.userId(),
+                view.eventId(),
+                view.eventName(),
+                view.holderName(),
+                view.price(),
+                view.createdAt());
     }
 }
