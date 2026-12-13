@@ -92,7 +92,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          for name in AWS_REGION AWS_S3_BUCKET DOCKERHUB_USERNAME IMAGE_TAG DOCKERHUB_TOKEN RABBITMQ_USER RABBITMQ_PASSWORD MYSQL_ROOT_PASSWORD MYSQL_PASSWORD EC2_HOST EC2_KNOWN_HOSTS EC2_PORT EC2_SSH_KEY EC2_USER; do
+          for name in AWS_REGION AWS_S3_BUCKET DOCKERHUB_USERNAME IMAGE_TAG DOCKERHUB_TOKEN RABBITMQ_USER RABBITMQ_PASSWORD EC2_HOST EC2_KNOWN_HOSTS EC2_PORT EC2_SSH_KEY EC2_USER; do
             if [[ -z "${!name}" ]]; then
               echo "::error::Required GitHub secret or value is missing: $name"
               exit 1
