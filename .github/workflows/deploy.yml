@@ -84,15 +84,18 @@ jobs:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           RABBITMQ_USER: ${{ secrets.RABBITMQ_USER }}
           RABBITMQ_PASSWORD: ${{ secrets.RABBITMQ_PASSWORD }}
+          MYSQL_ROOT_PASSWORD: ${{ secrets.MYSQL_ROOT_PASSWORD }}
+          MYSQL_PASSWORD: ${{ secrets.MYSQL_PASSWORD }}
           EC2_HOST: ${{ secrets.EC2_HOST }}
           EC2_KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
           EC2_PORT: ${{ secrets.EC2_PORT }}
           EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
           EC2_USER: ${{ secrets.EC2_USER }}
+
         run: |
           set -euo pipefail
 
-          for name in AWS_REGION AWS_S3_BUCKET DOCKERHUB_USERNAME IMAGE_TAG DOCKERHUB_TOKEN RABBITMQ_USER RABBITMQ_PASSWORD EC2_HOST EC2_KNOWN_HOSTS EC2_PORT EC2_SSH_KEY EC2_USER; do
+          for name in AWS_REGION AWS_S3_BUCKET DOCKERHUB_USERNAME IMAGE_TAG DOCKERHUB_TOKEN RABBITMQ_USER RABBITMQ_PASSWORD MYSQL_ROOT_PASSWORD MYSQL_PASSWORD EC2_HOST EC2_KNOWN_HOSTS EC2_PORT EC2_SSH_KEY EC2_USER; do
             if [[ -z "${!name}" ]]; then
               echo "::error::Required GitHub secret or value is missing: $name"
               exit 1
@@ -132,6 +135,8 @@ jobs:
               "AWS_S3_BUCKET": os.environ["AWS_S3_BUCKET"],
               "RABBITMQ_USER": os.environ["RABBITMQ_USER"],
               "RABBITMQ_PASSWORD": os.environ["RABBITMQ_PASSWORD"],
+              "MYSQL_ROOT_PASSWORD": os.environ["MYSQL_ROOT_PASSWORD"],
+              "MYSQL_PASSWORD": os.environ["MYSQL_PASSWORD"],
           }
 
           for name, value in values.items():
@@ -150,13 +155,16 @@ jobs:
           scp -P "$EC2_PORT" "${ssh_options[@]}" \
             docker-compose.ec2.yml \
             "$EC2_USER@$EC2_HOST:~/ticketera-deploy/docker-compose.ec2.yml"
+
           scp -p -P "$EC2_PORT" "${ssh_options[@]}" \
             "$RUNNER_TEMP/deploy.env" \
             "$EC2_USER@$EC2_HOST:~/ticketera-deploy/.env"
+
           ssh -p "$EC2_PORT" "${ssh_options[@]}" "$EC2_USER@$EC2_HOST" \
             'chmod 600 ~/ticketera-deploy/.env'
 
           remote_command="docker login --username '$DOCKERHUB_USERNAME' --password-stdin && cd ~/ticketera-deploy && docker compose -f docker-compose.ec2.yml pull && docker compose -f docker-compose.ec2.yml up -d --remove-orphans && docker compose -f docker-compose.ec2.yml exec -T rabbitmq sh -ec 'rabbitmqctl add_user \"\$RABBITMQ_DEFAULT_USER\" \"\$RABBITMQ_DEFAULT_PASS\" || rabbitmqctl change_password \"\$RABBITMQ_DEFAULT_USER\" \"\$RABBITMQ_DEFAULT_PASS\"; rabbitmqctl set_user_tags \"\$RABBITMQ_DEFAULT_USER\" management; rabbitmqctl set_permissions -p / \"\$RABBITMQ_DEFAULT_USER\" \".*\" \".*\" \".*\"' && docker compose -f docker-compose.ec2.yml restart evento-tickets ticket-consumer; deploy_status=\$?; docker logout >/dev/null 2>&1 || true; exit \$deploy_status"
+
           printf '%s' "$DOCKERHUB_TOKEN" | \
             ssh -p "$EC2_PORT" "${ssh_options[@]}" \
               "$EC2_USER@$EC2_HOST" "$remote_command"
