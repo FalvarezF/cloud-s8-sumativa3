@@ -84,8 +84,6 @@ jobs:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           RABBITMQ_USER: ${{ secrets.RABBITMQ_USER }}
           RABBITMQ_PASSWORD: ${{ secrets.RABBITMQ_PASSWORD }}
-          MYSQL_ROOT_PASSWORD: ${{ secrets.MYSQL_ROOT_PASSWORD }}
-          MYSQL_PASSWORD: ${{ secrets.MYSQL_PASSWORD }}
           EC2_HOST: ${{ secrets.EC2_HOST }}
           EC2_KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
           EC2_PORT: ${{ secrets.EC2_PORT }}
@@ -134,8 +132,6 @@ jobs:
               "AWS_S3_BUCKET": os.environ["AWS_S3_BUCKET"],
               "RABBITMQ_USER": os.environ["RABBITMQ_USER"],
               "RABBITMQ_PASSWORD": os.environ["RABBITMQ_PASSWORD"],
-              "MYSQL_ROOT_PASSWORD": os.environ["MYSQL_ROOT_PASSWORD"],
-              "MYSQL_PASSWORD": os.environ["MYSQL_PASSWORD"],
           }
 
           for name, value in values.items():
