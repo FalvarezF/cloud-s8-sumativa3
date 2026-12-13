@@ -17,7 +17,7 @@ services:
       - rabbitmq_data:/var/lib/rabbitmq
     restart: unless-stopped
 
-    mysql:
+  mysql:
     image: mysql:8.4
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD}
@@ -67,9 +67,9 @@ services:
       RABBITMQ_PORT: 5672
       RABBITMQ_USER: ${RABBITMQ_USER:-user}
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-password}
-      # SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/tickets
-      # SPRING_DATASOURCE_USERNAME: ticket_consumer
-      # SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD}
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/tickets
+      SPRING_DATASOURCE_USERNAME: ticket_consumer
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD}
     depends_on:
       rabbitmq:
         condition: service_healthy
