@@ -14,22 +14,22 @@ services:
       - rabbitmq_data:/var/lib/rabbitmq
     restart: unless-stopped
 
-    mysql:
-     image: mysql:8.4
-     environment:
-       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD}
-       MYSQL_DATABASE: tickets
-       MYSQL_USER: ticket_consumer
-       MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD}
-     healthcheck:
-       test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
-       interval: 10s
-       timeout: 5s
-       retries: 10
-       start_period: 30s
-     volumes:
-       - mysql_data:/var/lib/mysql
-     restart: unless-stopped
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: tickets
+      MYSQL_USER: ticket_consumer
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD}
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    volumes:
+      - mysql_data:/var/lib/mysql
+    restart: unless-stopped
 
   evento-tickets:
     image: ${DOCKERHUB_USERNAME:?Set DOCKERHUB_USERNAME}/evento-tickets:${IMAGE_TAG:-latest}
