@@ -59,16 +59,13 @@ public class SecurityConfig {
 
             .authorizeHttpRequests(auth -> auth
 
-                // Endpoints exclusivos para descargar tickets
+                // Solo el rol de descarga puede acceder a este endpoint
                 .requestMatchers(
                     HttpMethod.GET,
-                    "/api/tickets/user/**",
-                    "/api/tickets/event/**",
-                    "/api/tickets/*",
                     "/api/files/**"
-                ).hasRole("TICKETS_DOWNLOAD")
+                ).hasAnyRole("TICKETS_DOWNLOAD", "TICKETS_MANAGE")
 
-                // Todos los demás endpoints requieren administración
+                // Administración tiene acceso a todas las demás API
                 .anyRequest().hasRole("TICKETS_MANAGE")
             )
 
